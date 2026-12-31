@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { poolWater } from './pool-water.js'
+import { millRace } from './mill-race.js'
 import { bridgeGround } from './catalog.js'
 import { buildStructure, createRillWater, createDrainCut } from '../src/index.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
@@ -38,6 +39,14 @@ function inside(ring,x,z) {
   return yes
 }
 
+// Project along the tilted face. The contact with the lawn moves back
+// from the buried toes as the ground rises across the abacus.
+function abacusFoot({axis:n,contacts}) {
+  const scale=n.y/(n.x*n.x+n.z*n.z),dx=n.x*scale,dz=n.z*scale
+  const rim=contacts.filter(p=>p.role==='abacus').map(({toe:p})=>({x:p.x+p.y*dx,z:p.z+p.y*dz}))
+  return (x,y,z)=>alongPath(rim,x+y*dx,z+y*dz)
+}
+
 // A cut through the soil keeps the boundaries legible even at a very low angle.
 function soil(group,cx,cz,w,d,heightAt,depth,green,plan,shore,studio) {
   const cut=plan.drain||plan.streetDetails?.inlets.length
@@ -48,11 +57,25 @@ function soil(group,cx,cz,w,d,heightAt,depth,green,plan,shore,studio) {
   const geo=new T.PlaneGeometry(w,d,nx,nz).rotateX(-Math.PI/2).translate(cx,0,cz)
   const pos=geo.attributes.position,colors=[],c=new T.Color(),rim=[]
   const a=new T.Color(green?0x54642b:0xe6ddc9),b=new T.Color(green?0x9ca74e:0xf3eddf)
+  const seat=green&&plan.kind==='fallenCapital'&&abacusFoot(plan.fragment.blocks[0])
+  const earth=seat&&new T.Color(0x886345)
   for(let i=0;i<pos.count;i++) {
     const x=pos.getX(i),z=pos.getZ(i)
     pos.setY(i,heightAt(x,z)-.009)
     c.copy(a).lerp(b,.38+.32*field(x,z)+.30*(rand()-.5))
     if(shore && shore.clear(x,z))c.lerp(sand,.76)
+    if(seat){
+      const d=seat(x,pos.getY(i),z)
+      if(d<.42){
+        const edge=d+.056*field(5*x,4*z)
+        const stain=1-T.MathUtils.smoothstep(edge,.024,.247+.094*field(2*x,2*z))
+        c.lerp(earth,stain*(.817+.166*field(7*x,9*z)))
+      }
+    }
+    if(plan.lineShaft&&green){
+      const dry=T.MathUtils.smoothstep(pos.getY(i)-plan.lineShaft.waterY,-.05,.076)
+      c.multiplyScalar(.39+.61*dry)
+    }
     if(green&&plan.plaza?.beds?.some(b=>inside(b.outline,x,z)))
       c.setHex(0x654730).multiplyScalar(.86+.27*field(x,z)+.18*rand())
     if(verge){
@@ -84,7 +107,7 @@ function soil(group,cx,cz,w,d,heightAt,depth,green,plan,shore,studio) {
   for(let i=0;i<nz;i++)rim.push(i*(nx+1)+nx)
   for(let i=nx;i>0;i--)rim.push(nz*(nx+1)+i)
   for(let i=nz;i>0;i--)rim.push(i*(nx+1))
-  if(shore&&green)streamSurface(group,pos,rim,nx,nz,shore)
+  if(shore&&green&&!plan.lineShaft)streamSurface(group,pos,rim,nx,nz,shore)
   const wall=[],tones=[],indices=[]
   const levels=green?[0,.035,.073,.11,.15,.19,.24,.31,.40,.48]:[0,.045]
   const extra=Math.max(...rim.map(i=>pos.getY(i)))-depth
@@ -250,7 +273,11 @@ function plantGarden(group,cx,cz,w,d,heightAt,recipe,plan,shore) {
   const edge=kind==='pergola'?.02:kind==='stepping'?.035:plan.drain?.42:.12
   const arena=pen(plan)
   const entrance=plan.closed?null:plan.opening??plan.gates?.find(g=>g.leaves)
-  const clear=(x,z)=>shore?.clear(x,z) || arena&&inside(plan.posts,x,z) || entrance && Math.abs((x-entrance.position.x)*entrance.direction.z-(z-entrance.position.z)*entrance.direction.x)<entrance.width/2+.12 ||
+  // Keep the working area and the buried outlines clear. Only a narrow
+  // fringe of lawn remains around these studies.
+  const fringe=!!(plan.fragment||plan.lineShaft||plan.houseHoist||plan.treadwheelCrane)
+  const clear=(x,z)=>fringe&&Math.abs(x-cx)<w/2-.57&&Math.abs(z-cz)<d/2-.76 ||
+    shore?.clear(x,z) || arena&&inside(plan.posts,x,z) || entrance && Math.abs((x-entrance.position.x)*entrance.direction.z-(z-entrance.position.z)*entrance.direction.x)<entrance.width/2+.12 ||
     plan.vault&&plan.vault.passages.some(p=>Math.abs((x-p.center.x)*plan.vault.xAxis.x+(z-p.center.z)*plan.vault.xAxis.z)<p.clearSpan/2+.33) ||
     plan.gazebo&&alongPath([plan.gazebo.center,plan.gazebo.entrance.threshold],x,z)<plan.gazebo.entrance.landing.width/2+.24 ||
     plan.basin&&alongPath(points,x,z)<half+(z>cz&&o.entry?.28*Math.ceil((o.depth+.1)/.18):.48) ||
@@ -293,10 +320,10 @@ function plantGarden(group,cx,cz,w,d,heightAt,recipe,plan,shore) {
     return half+Math.max(along,across)-copingWidth
   }):((x,z)=>alongPath(centreline,x,z))
   const sample=()=>[cx+(rand()-.5)*(w-.055),cz+(rand()-.5)*(d-.055)]
-  const lowBorder=!!plan.stonePath||!!plan.vault||!!plan.bond||!!plan.labyrinth||!!plan.gazebo||!!plan.plaza||!!plan.shelter||!!plan.playFrame||!!plan.radialSteps||!!plan.greenhouse||!!plan.waterMill||!!plan.shipMill||!!plan.quay||!!plan.landingStage||!!plan.weir||!!plan.fishWeir||!!plan.ruinBridge||!!plan.timberBridge||!!plan.basin||!!plan.roundabout||!!plan.driveway||!!plan.junction||!!plan.culvert||!!plan.drain||!!plan.road||!!plan.arch||['shoreRamp','rotunda','wattle','hurdle','deadHedge','livingWillow','fascine','steppingLogs','ropeRail','boulders','dryStone','polygonal','gabion','hedge','pool','poolCoping','bench','lounge','ladder','climbingNet','sandbox','balanceBeam','slide','table','raisedBed','planter','yardFence','rainBarrel','compostBin','courtWall','arcade','vineyardWall','gardenPortal','balustrade','estateFence','terraceRail','wireTrellis','bedEdge'].includes(kind)
+  const lowBorder=fringe||!!plan.stonePath||!!plan.vault||!!plan.bond||!!plan.labyrinth||!!plan.gazebo||!!plan.plaza||!!plan.shelter||!!plan.playFrame||!!plan.radialSteps||!!plan.greenhouse||!!plan.waterMill||!!plan.shipMill||!!plan.quay||!!plan.landingStage||!!plan.weir||!!plan.fishWeir||!!plan.ruinBridge||!!plan.timberBridge||!!plan.basin||!!plan.roundabout||!!plan.driveway||!!plan.junction||!!plan.culvert||!!plan.drain||!!plan.road||!!plan.arch||['shoreRamp','rotunda','wattle','hurdle','deadHedge','livingWillow','fascine','steppingLogs','ropeRail','boulders','dryStone','polygonal','gabion','hedge','pool','poolCoping','bench','lounge','ladder','climbingNet','sandbox','balanceBeam','slide','table','raisedBed','planter','yardFence','rainBarrel','compostBin','courtWall','arcade','vineyardWall','gardenPortal','balustrade','estateFence','terraceRail','wireTrellis','bedEdge'].includes(kind)
   const patches=[]
   if(kind==='pergola'&&points.length===2&&points[0].z===0)for(const p of plan.parts.filter(p=>p.art==='pfosten'))patches.push([p.x,p.z+Math.sign(p.z)*.46])
-  for(let i=0;i<65 && patches.length<15;i++) {
+  for(let i=0;i<65 && patches.length<15 && !fringe;i++) {
     const [x,z]=sample()
     if(plan.drain&&clearance(x,z)<half+.82)continue
     if((lowBorder&&z>cz-.1)||(['edging','bedEdge'].includes(kind)&&z>cz-.4) || clear(x,z) || clearance(x,z)<half+.38 || Math.abs(z-cz)>d/2-.28 || Math.abs(x-cx)>w/2-.35)continue
@@ -310,7 +337,7 @@ function plantGarden(group,cx,cz,w,d,heightAt,recipe,plan,shore) {
     if(clear(x,z))continue
     const vigour=.77+field(x,z)*.4+rand()*.48
     plant('lawn',x,z,vigour*(lowBorder&&z>cz?.84:1.56))
-    if((!lowBorder||z<cz)&&i%4===0&&distance>half+.17&&vigour>.91)plant('meadow',x,z,vigour*.64)
+    if(!fringe&&(!lowBorder||z<cz)&&i%4===0&&distance>half+.17&&vigour>.91)plant('meadow',x,z,vigour*.64)
   }
   for(const [j,[x,z]] of patches.entries()) {
     const back=z<cz
@@ -520,10 +547,11 @@ export function garden(build,recipe,heightAt,green,studio=false) {
   const d=Math.max(bounds.max.z-bounds.min.z+(small?1.49:2.06),small?2.1:3.5)
   const groundCorners=[-1,1].flatMap(i=>[-1,1].map(j=>heightAt(centre.x+i*w/2,centre.z+j*d/2)))
   const stream=plan.timberBridge?bridgeGround(recipe.points,recipe.slope):null
-  const works=plan.waterMill??plan.shipMill??plan.quay??plan.landingStage??plan.weir??plan.fishWeir??plan.ruinBridge
+  const works=plan.lineShaft??plan.waterMill??plan.shipMill??plan.quay??plan.landingStage??plan.weir??plan.fishWeir??plan.ruinBridge
   const river=works?{soil:heightAt,water:(x,z,t=0)=>works.waterY+t*.32,clear:(x,z)=>heightAt(x,z)<works.waterY+.18}:null
   if(plan.shipMill)river.opening=channels=>channels?(channels[1].value-works.waterY)/.32:0
   const depth=Math.min(bounds.min.y-(plan.culvert?.31:.025),Math.min(...groundCorners)-(green?.53:.23),
+    plan.lineShaft?plan.lineShaft.waterY-.87:Infinity,
     stream?Math.min(...plan.timberBridge.deckLine.map(p=>stream.soil(p.x,p.z)))-.26:Infinity)
   // Keep the edge triangles of the lawn inside the drain cheeks.
   const shore=stream??river??(green&&plan.vault?.mode==='sluice'?sluiceSite(plan.vault,heightAt):plan.culvert?culvertSite(plan,heightAt):green&&plan.kind==='revetment'?bankSite(plan,heightAt):null)
@@ -577,9 +605,10 @@ export function garden(build,recipe,heightAt,green,studio=false) {
     geometry.setIndex(new T.BufferAttribute(sheet.indices,1))
     geometry.computeVertexNormals()
     surface=add(group,geometry,new T.MeshStandardMaterial({color:0x438f96,roughness:.22,transparent:true,opacity:.63,depthWrite:false}))
-  } else if(green && plan.pool) {
-    water=poolWater(build)
+  } else if(green && (plan.pool||plan.lineShaft)) {
+    water=plan.lineShaft?millRace(build,heightAt):poolWater(build)
     surface=water.mesh
+    if(water.lining)group.add(water.lining)
     group.add(surface)
   } else if(green && plan.waterline && !plan.barrel && !river) {
     const poly=new T.Shape(plan.waterline.map(p=>new T.Vector2(p.x,-p.z)))
@@ -595,6 +624,7 @@ export function garden(build,recipe,heightAt,green,studio=false) {
   if(plan.basin&&surface)box.expandByObject(surface)
   return {group,box,groundTop:Math.max(...groundCorners),water,surface,setGates:shore?.setGates,dispose(){
     group.removeFromParent()
+    water?.dispose?.()
     if(plan.basin&&surface)for(const m of surface.children){m.geometry.dispose();m.material.dispose()}
     for (const m of group.children) {
       if(m.isInstancedMesh)m.dispose()

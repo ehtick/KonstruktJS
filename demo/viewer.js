@@ -131,7 +131,7 @@ export async function makeViewer(canvas,onRender) {
           seek.setAttribute('aria-valuetext',count+' parts placed')
           if(lot.surface)lot.surface.visible=motion.placed===motion.total
         }else{
-          lot.water?.setTime(elapsed,motion.tip)
+          if(!current.plan.lineShaft)lot.water?.setTime(elapsed,motion.tip)
           lot.setGates?.(motion.channels)
           if(motion.readout){
             const text=motion.readout()
@@ -142,6 +142,8 @@ export async function makeViewer(canvas,onRender) {
         if(!paused)invalidate()
       }
     }
+    if(current.plan.lineShaft&&!preview?.assembly)
+      lot.water?.setTime(preview?.elapsed??0,preview?.motion,camera,renderer.domElement.height)
     const t=performance.now()
     renderer.render(scene,camera)
     onRender?.({...current.stats,frames:++frames,buildMs,frameMs:performance.now()-t,
@@ -195,6 +197,12 @@ export async function makeViewer(canvas,onRender) {
       current.plan.weir?new V(.5,.48,1).normalize():
       current.plan.fishWeir?new V(.157,.605,-1).normalize():
       current.plan.ruinBridge?new V(-.33,.27,1).normalize():
+      recipe.kind==='fallenCapital'?(current.plan.fragment.reuse==='none'?new V(-.34,.274,1):new V(1,.389,.72)).normalize():
+      recipe.kind==='columnDrum'?new V(.78,.596,1).normalize():
+      recipe.kind==='archSpringer'?new V(.54,.32,1).normalize():
+      current.plan.treadwheelCrane?new V(.59,.262,1).normalize():
+      current.plan.houseHoist?new V(1,.32,.686).normalize():
+      current.plan.lineShaft?new V(.71,.466,-1).normalize():
       current.plan.shipMill?new V(-1,.56,.92).normalize():
       current.plan.waterMill?new V(.72,.3,1).normalize():
       current.plan.timberBridge?new V(-.61,.39,1).normalize():
@@ -276,6 +284,7 @@ export async function makeViewer(canvas,onRender) {
   resize()
 
   function finish() {
+    if(lot.water?.lining)finishes.apply(lot.water.lining)
     finishes.apply(current.group,{wood:style==='smoked'?0x836452:style==='honey'?0xffd69a:['stairs','boardwalk','shoreRamp','revetment'].includes(recipe.kind)?0xc0ad99:0xffffff,
       stone:style==='smoked'?0x9ca5b3:style==='honey'?0xffdfa8:0xffffff})
     current.group.traverse(m=>{if(m.isMesh)m.material.wireframe=style==='wire'})
